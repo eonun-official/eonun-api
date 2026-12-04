@@ -5,7 +5,13 @@
 const ARTIST_ID = 32607946;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
-const HEADERS = { "User-Agent": UA, "Referer": "https://music.163.com/", "Accept": "application/json" };
+const HEADERS = {
+  "User-Agent": UA,
+  "Referer": "https://music.163.com/",
+  "Accept": "application/json",
+  // 游客 Cookie：实测可显著降低批量请求时的 -462 限流，无需登录态
+  "Cookie": "NMTID=test; __csrf=; MUSIC_U=;"
+};
 
 // 人工补丁（与 fetch_works.py 同步）：不展示的专辑 / 指定播放曲目
 const BLOCKLIST = new Set([242720338, 128202189, 362250023]);
