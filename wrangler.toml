@@ -1,0 +1,3 @@
+name = "eonun-api"
+main = "api/works.js"
+compatibility_date = "2026-12-04"

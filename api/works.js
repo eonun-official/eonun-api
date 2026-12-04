@@ -1,5 +1,5 @@
-/* Vercel Serverless Function — Eonun 实时作品 API
-   每次调用实时抓取网易云艺人专辑 + 每专辑首曲 ID，返回给主站。
+/* Cloudflare Worker — Eonun 实时作品 API
+   每次请求实时抓取网易云艺人专辑 + 每专辑首曲 ID，返回给主站。
    只转发元数据，不存音频。CORS 开放。 */
 
 const ARTIST_ID = 32607946;
@@ -12,6 +12,13 @@ const BLOCKLIST = new Set([242720338, 128202189, 362250023]);
 const FORCE_SONG = {
   126773925: { songId: 1841482746, songName: "T H E L A S T W A R" },
   145344364: { songId: 1949353333, songName: "重 机 能" }
+};
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Cache-Control": "no-store"
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,50 +40,62 @@ function bigCover(url, size) {
   return url.replace(/\?param=.*$/, "") + "?param=" + size + "y" + size;
 }
 
-module.exports = async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") { res.status(204).end(); return; }
-  res.setHeader("Cache-Control", "no-store");
+function json(data, status) {
+  return new Response(JSON.stringify(data), {
+    status: status || 200,
+    headers: Object.assign({ "Content-Type": "application/json; charset=utf-8" }, CORS)
+  });
+}
 
-  try {
-    const list = await getJson(
-      "https://music.163.com/api/artist/albums/" + ARTIST_ID + "?limit=50&offset=0"
-    );
-    const raw = (list && list.hotAlbums) || [];
-
-    const albums = [];
-    for (const a of raw) {
-      const ts = (a.publishTime || 0) / 1000;
-      const dt = ts ? new Date(ts * 1000) : null;
-      const song = await getJson("https://music.163.com/api/album/" + a.id, 4);
-      const ad = song && (song.album || song.data || song);
-      const tracks = (ad && ad.songs) || [];
-      const first = tracks[0] || {};
-      albums.push({
-        id: a.id,
-        title: (a.name || "").trim(),
-        cover: bigCover(a.picUrl, 600),
-        date: dt ? dt.getUTCFullYear() + "." + ("0" + (dt.getUTCMonth() + 1)).slice(-2) : "",
-        year: dt ? String(dt.getUTCFullYear()) : "",
-        label: (a.company || "").trim(),
-        artists: (a.artists || []).map((x) => x.name).filter(Boolean),
-        url: "https://music.163.com/album?id=" + a.id,
-        songId: first.id || null,
-        songName: (first.name || "").trim()
-      });
-      await sleep(150);
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS });
     }
 
-    const out = albums.filter((a) => {
-      if (!a.title || !a.cover || BLOCKLIST.has(a.id)) return false;
-      const force = FORCE_SONG[a.id];
-      if (force) { a.songId = force.songId; a.songName = force.songName; a.title = force.songName; }
-      return true;
-    });
-    res.status(200).json({ generatedAt: new Date().toISOString(), albums: out });
-  } catch (e) {
-    res.status(502).json({ error: String(e) });
+    const url = new URL(request.url);
+    if (url.pathname !== "/api/works") {
+      return json({ error: "Not found. Use /api/works" }, 404);
+    }
+
+    try {
+      const list = await getJson(
+        "https://music.163.com/api/artist/albums/" + ARTIST_ID + "?limit=50&offset=0"
+      );
+      const raw = (list && list.hotAlbums) || [];
+
+      const albums = [];
+      for (const a of raw) {
+        const ts = (a.publishTime || 0) / 1000;
+        const dt = ts ? new Date(ts * 1000) : null;
+        const song = await getJson("https://music.163.com/api/album/" + a.id, 4);
+        const ad = song && (song.album || song.data || song);
+        const tracks = (ad && ad.songs) || [];
+        const first = tracks[0] || {};
+        albums.push({
+          id: a.id,
+          title: (a.name || "").trim(),
+          cover: bigCover(a.picUrl, 600),
+          date: dt ? dt.getUTCFullYear() + "." + ("0" + (dt.getUTCMonth() + 1)).slice(-2) : "",
+          year: dt ? String(dt.getUTCFullYear()) : "",
+          label: (a.company || "").trim(),
+          artists: (a.artists || []).map((x) => x.name).filter(Boolean),
+          url: "https://music.163.com/album?id=" + a.id,
+          songId: first.id || null,
+          songName: (first.name || "").trim()
+        });
+        await sleep(150);
+      }
+
+      const out = albums.filter((a) => {
+        if (!a.title || !a.cover || BLOCKLIST.has(a.id)) return false;
+        const force = FORCE_SONG[a.id];
+        if (force) { a.songId = force.songId; a.songName = force.songName; a.title = force.songName; }
+        return true;
+      });
+      return json({ generatedAt: new Date().toISOString(), albums: out });
+    } catch (e) {
+      return json({ error: String(e) }, 502);
+    }
   }
 };
