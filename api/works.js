@@ -7,6 +7,13 @@ const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 const HEADERS = { "User-Agent": UA, "Referer": "https://music.163.com/", "Accept": "application/json" };
 
+// 人工补丁（与 fetch_works.py 同步）：不展示的专辑 / 指定播放曲目
+const BLOCKLIST = new Set([242720338, 128202189, 32607946]);
+const FORCE_SONG = {
+  126773925: { songId: 1841482746, songName: "T H E L A S T W A R" },
+  145344364: { songId: 1949353333, songName: "重 机 能" }
+};
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function getJson(url, tries) {
@@ -62,7 +69,12 @@ module.exports = async function handler(req, res) {
       await sleep(150);
     }
 
-    const out = albums.filter((a) => a.title && a.cover);
+    const out = albums.filter((a) => {
+      if (!a.title || !a.cover || BLOCKLIST.has(a.id)) return false;
+      const force = FORCE_SONG[a.id];
+      if (force) { a.songId = force.songId; a.songName = force.songName; }
+      return true;
+    });
     res.status(200).json({ generatedAt: new Date().toISOString(), albums: out });
   } catch (e) {
     res.status(502).json({ error: String(e) });
