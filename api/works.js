@@ -1,10 +1,25 @@
-/* Vercel Serverless Function — 实时转发网易云艺人专辑数据
-   前端（GitHub Pages）每次刷新调用本接口，拿到最新专辑与封面。
-   只做转发，不存任何音频；CORS 开放给任意来源。 */
+/* Vercel Serverless Function — Eonun 实时作品 API
+   每次调用实时抓取网易云艺人专辑 + 每专辑首曲 ID，返回给主站。
+   只转发元数据，不存音频。CORS 开放。 */
 
 const ARTIST_ID = 32607946;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+const HEADERS = { "User-Agent": UA, "Referer": "https://music.163.com/", "Accept": "application/json" };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function getJson(url, tries) {
+  for (let i = 0; i < (tries || 3); i++) {
+    try {
+      const r = await fetch(url, { headers: HEADERS });
+      const d = await r.json();
+      if (d && d.code !== -462 && d.code !== -1) return d;
+    } catch (e) {}
+    await sleep(800 * (i + 1));
+  }
+  return null;
+}
 
 function bigCover(url, size) {
   if (!url) return "";
@@ -19,33 +34,37 @@ module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
 
   try {
-    const r = await fetch(
-      "https://music.163.com/api/artist/albums/" + ARTIST_ID + "?limit=50&offset=0",
-      { headers: { "User-Agent": UA, "Referer": "https://music.163.com/", "Accept": "application/json" } }
+    const list = await getJson(
+      "https://music.163.com/api/artist/albums/" + ARTIST_ID + "?limit=50&offset=0"
     );
-    const d = await r.json();
-    const raw = d.hotAlbums || [];
+    const raw = (list && list.hotAlbums) || [];
 
-    const albums = raw.map(function (a) {
+    const albums = [];
+    for (const a of raw) {
       const ts = (a.publishTime || 0) / 1000;
       const dt = ts ? new Date(ts * 1000) : null;
-      const date = dt
-        ? dt.getUTCFullYear() + "." + ("0" + (dt.getUTCMonth() + 1)).slice(-2)
-        : "";
-      return {
+      const song = await getJson("https://music.163.com/api/album/" + a.id, 4);
+      const ad = song && (song.album || song.data || song);
+      const tracks = (ad && ad.songs) || [];
+      const first = tracks[0] || {};
+      albums.push({
         id: a.id,
         title: (a.name || "").trim(),
         cover: bigCover(a.picUrl, 600),
-        date: date,
+        date: dt ? dt.getUTCFullYear() + "." + ("0" + (dt.getUTCMonth() + 1)).slice(-2) : "",
         year: dt ? String(dt.getUTCFullYear()) : "",
         label: (a.company || "").trim(),
-        artists: (a.artists || []).map(function (x) { return x.name; }).filter(Boolean),
-        url: "https://music.163.com/album?id=" + a.id
-      };
-    }).filter(function (a) { return a.title && a.cover; });
+        artists: (a.artists || []).map((x) => x.name).filter(Boolean),
+        url: "https://music.163.com/album?id=" + a.id,
+        songId: first.id || null,
+        songName: (first.name || "").trim()
+      });
+      await sleep(150);
+    }
 
-    res.status(200).json({ generatedAt: new Date().toISOString(), albums: albums });
+    const out = albums.filter((a) => a.title && a.cover);
+    res.status(200).json({ generatedAt: new Date().toISOString(), albums: out });
   } catch (e) {
     res.status(502).json({ error: String(e) });
   }
-}
+};
