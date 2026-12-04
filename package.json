@@ -1,0 +1,7 @@
+{
+  "name": "eonun-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NetEase Cloud Music API proxy for Eonun website",
+  "main": "api/works.js"
+}
